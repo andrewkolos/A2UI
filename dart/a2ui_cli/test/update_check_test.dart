@@ -53,7 +53,7 @@ void main() {
     test('a binary compiled with a version define is a release binary', () {
       expect(
         detectInstallMethod(
-          isReleaseBinary: true,
+          hasVersionDefine: true,
           script: Uri.file('/home/me/.local/bin/a2ui'),
           resolvedExecutable: '/home/me/.local/bin/a2ui',
         ),
@@ -61,16 +61,102 @@ void main() {
       );
     });
 
-    test('a snapshot under global_packages was activated with pub', () {
+    group('for a snapshot under global_packages', () {
+      late Directory cache;
+
+      /// Creates what `dart pub global activate` leaves for `a2ui_cli` and
+      /// returns the snapshot's URI. [source] is the source the lockfile
+      /// gives for `a2ui_cli`, and `null` leaves the lockfile out.
+      Uri activate({required String? source}) {
+        final String package = p.join(
+          cache.path,
+          'global_packages',
+          'a2ui_cli',
+        );
+        final snapshot = File(
+          p.join(package, 'bin', 'a2ui.dart-3.13.5.snapshot'),
+        )..createSync(recursive: true);
+        if (source != null) {
+          File(p.join(package, 'pubspec.lock')).writeAsStringSync(
+            'packages:\n'
+            '  a2ui_cli:\n'
+            '    dependency: "direct main"\n'
+            '    description:\n'
+            '      name: a2ui_cli\n'
+            '    source: $source\n'
+            '    version: "0.6.0"\n'
+            '  args:\n'
+            '    dependency: transitive\n'
+            '    source: hosted\n',
+          );
+        }
+        return snapshot.uri;
+      }
+
+      InstallMethod detect(Uri script) => detectInstallMethod(
+        hasVersionDefine: false,
+        script: script,
+        resolvedExecutable: '/opt/dart-sdk/bin/dart',
+      );
+
+      setUp(() {
+        cache = Directory.systemTemp.createTempSync('a2ui pub cache 100%');
+      });
+
+      tearDown(() => cache.deleteSync(recursive: true));
+
+      test('a hosted package was activated from pub.dev', () {
+        expect(
+          detect(activate(source: 'hosted')),
+          InstallMethod.pubGlobalActivate,
+        );
+      });
+
+      test('a package from git or with no lockfile is unknown', () {
+        expect(detect(activate(source: 'git')), InstallMethod.unknown);
+        expect(detect(activate(source: null)), InstallMethod.unknown);
+      });
+    });
+
+    test('a checkout below a directory named global_packages is unknown', () {
       expect(
         detectInstallMethod(
-          isReleaseBinary: false,
+          hasVersionDefine: false,
           script: Uri.file(
-            '/home/me/.pub-cache/global_packages/a2ui_cli/bin/a2ui.dart-3.13.5.snapshot',
+            '/src/global_packages/a2ui/dart/a2ui_cli/bin/a2ui.dart',
           ),
           resolvedExecutable: '/opt/dart-sdk/bin/dart',
         ),
-        InstallMethod.pubGlobalActivate,
+        InstallMethod.unknown,
+      );
+    });
+
+    test('a source run with the version define is unknown', () {
+      for (final executable in [
+        '/opt/dart-sdk/bin/dart',
+        r'C:\tools\dart-sdk\bin\dart.exe',
+      ]) {
+        expect(
+          detectInstallMethod(
+            hasVersionDefine: true,
+            script: Uri.file('/src/a2ui/dart/a2ui_cli/bin/a2ui.dart'),
+            resolvedExecutable: executable,
+          ),
+          InstallMethod.unknown,
+          reason: executable,
+        );
+      }
+    });
+
+    test('a percent sign in the path of the executable is not decoded', () {
+      expect(
+        detectInstallMethod(
+          hasVersionDefine: false,
+          script: Uri.file('/unused'),
+          resolvedExecutable:
+              '/home/100%dir/app-bundles/a2ui_cli/hosted/0.6.0/bundle/bin/a2ui',
+        ),
+        InstallMethod.dartInstall,
       );
     });
 
@@ -81,7 +167,7 @@ void main() {
       ]) {
         expect(
           detectInstallMethod(
-            isReleaseBinary: false,
+            hasVersionDefine: false,
             script: Uri.file('/unused'),
             resolvedExecutable: executable,
           ),
@@ -94,7 +180,7 @@ void main() {
     test('a source checkout is unknown', () {
       expect(
         detectInstallMethod(
-          isReleaseBinary: false,
+          hasVersionDefine: false,
           script: Uri.file('/src/a2ui/dart/a2ui_cli/bin/a2ui.dart'),
           resolvedExecutable: '/opt/dart-sdk/bin/dart',
         ),
@@ -233,6 +319,8 @@ void main() {
     late HttpServer server;
     late List<_SeenRequest> seen;
     late Future<void> Function(HttpRequest request) respond;
+    late List<_SeenRequest> releasesSeen;
+    late Future<void> Function(HttpRequest request) respondRelease;
     late DateTime now;
 
     File stateFile() =>
@@ -254,7 +342,7 @@ void main() {
       environment: environment ?? {'HOME': home.path},
       stderrHasTerminal: stderrHasTerminal,
       isWindows: isWindows,
-      endpoint: Uri.parse('http://127.0.0.1:${server.port}/tags'),
+      repositoryApi: Uri.parse('http://127.0.0.1:${server.port}/repo'),
       timeout: timeout,
       clock: () => now,
     );
@@ -270,14 +358,27 @@ void main() {
       seen = [];
       respond = (request) =>
           _reply(request, body: _tagList(['cli-v0.6.0', 'cli-v0.7.0']));
+      releasesSeen = [];
+      respondRelease = (request) =>
+          _reply(request, body: '{"draft":false,"prerelease":false}');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest request) async {
         final headers = <String, List<String>>{};
         request.headers.forEach((String name, List<String> values) {
           headers[name] = values;
         });
-        seen.add((method: request.method, uri: request.uri, headers: headers));
-        await respond(request);
+        final _SeenRequest record = (
+          method: request.method,
+          uri: request.uri,
+          headers: headers,
+        );
+        if (request.uri.path.contains('/releases/tags/')) {
+          releasesSeen.add(record);
+          await respondRelease(request);
+        } else {
+          seen.add(record);
+          await respond(request);
+        }
       });
     });
 
@@ -307,7 +408,7 @@ void main() {
 
       final _SeenRequest request = seen.single;
       expect(request.method, 'GET');
-      expect(request.uri.path, '/tags');
+      expect(request.uri.path, '/repo/git/matching-refs/tags/cli-v');
       expect(request.uri.query, isEmpty);
       expect(request.headers['user-agent'], ['a2ui-cli']);
       expect(request.headers['accept'], ['application/vnd.github+json']);
@@ -372,6 +473,53 @@ void main() {
       );
 
       expect(await run(newCheck()), contains('0.6.0 \u2192 0.10.0\n'));
+    });
+
+    test('asks for the release of a newer tag', () async {
+      await run(newCheck());
+
+      final _SeenRequest request = releasesSeen.single;
+      expect(request.method, 'GET');
+      expect(request.uri.path, '/repo/releases/tags/cli-v0.7.0');
+      expect(request.uri.query, isEmpty);
+      expect(request.headers['user-agent'], ['a2ui-cli']);
+      expect(request.headers['accept'], ['application/vnd.github+json']);
+    });
+
+    test('does not ask for a release when no tag is newer', () async {
+      await run(newCheck(currentVersion: '0.7.0'));
+
+      expect(seen, hasLength(1));
+      expect(releasesSeen, isEmpty);
+    });
+
+    test('returns nothing while the newest tag has no published '
+        'release', () async {
+      final unpublished = <Future<void> Function(HttpRequest)>[
+        (request) => _reply(request, status: HttpStatus.notFound, body: '{}'),
+        (request) => _reply(request, body: '{"draft":true,"prerelease":false}'),
+        (request) => _reply(request, body: '{"draft":false,"prerelease":true}'),
+        (request) => _reply(request, body: '[]'),
+      ];
+      for (final response in unpublished) {
+        respondRelease = response;
+        expect(await run(newCheck()), isNull);
+        expect(readState().containsKey('latest_version'), isFalse);
+        now = now.add(const Duration(days: 1));
+      }
+      expect(releasesSeen, hasLength(4));
+    });
+
+    test('keeps naming the last published release while a newer tag has '
+        'none', () async {
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.7.0'));
+
+      now = now.add(const Duration(days: 1));
+      respond = (request) =>
+          _reply(request, body: _tagList(['cli-v0.7.0', 'cli-v0.8.0']));
+      respondRelease = (request) =>
+          _reply(request, status: HttpStatus.notFound, body: '{}');
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.7.0'));
     });
 
     test('returns nothing when no release is newer', () async {
@@ -469,6 +617,28 @@ void main() {
       expect(await run(check), isNull);
       expect(seen, isEmpty);
     });
+
+    test('returns nothing when the time of the notice cannot be '
+        'saved', () async {
+      stateFile()
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          '{"last_checked":"2026-12-01T00:00:00.000Z",'
+          '"latest_version":"0.7.0"}',
+        );
+      Process.runSync('chmod', ['444', stateFile().path]);
+      try {
+        stateFile().openSync(mode: FileMode.append).closeSync();
+        markTestSkipped('this user can write to a read-only file');
+        return;
+      } on FileSystemException {
+        // The file is read-only for this user, as the test needs.
+      }
+
+      expect(await run(newCheck()), isNull);
+      expect(await run(newCheck()), isNull);
+      expect(seen, isEmpty);
+    }, skip: Platform.isWindows ? 'needs chmod' : null);
 
     test('finish returns nothing when start was not called', () async {
       expect(await newCheck().finish(), isNull);

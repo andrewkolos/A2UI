@@ -41,35 +41,81 @@ enum InstallMethod {
 
 /// Detects the [InstallMethod] from where the running program lives.
 ///
-/// [script] is the program's script URI and [resolvedExecutable] the path of
-/// its executable with links resolved.
+/// [hasVersionDefine] says whether the program was compiled with the
+/// `CLI_VERSION` define. [script] is the program's script URI and
+/// [resolvedExecutable] the path of its executable with links resolved.
 InstallMethod detectInstallMethod({
-  required bool isReleaseBinary,
+  required bool hasVersionDefine,
   Uri? script,
   String? resolvedExecutable,
 }) {
-  if (isReleaseBinary) {
+  final List<String> executable =
+      resolvedExecutable?.split(RegExp(r'[/\\]')) ?? const [];
+  if (hasVersionDefine && !_isDartVm(executable)) {
     return InstallMethod.releaseBinary;
   }
-  if (script != null &&
-      _pathSegments(script.path).contains('global_packages')) {
+  if (script != null && _isHostedGlobalActivation(script)) {
     return InstallMethod.pubGlobalActivate;
   }
-  if (resolvedExecutable != null) {
-    final List<String> segments = _pathSegments(resolvedExecutable);
-    final int bundles = segments.indexOf('app-bundles');
-    if (bundles >= 0 &&
-        bundles + 2 < segments.length &&
-        segments[bundles + 2] == 'hosted') {
-      return InstallMethod.dartInstall;
-    }
+  final int bundles = executable.indexOf('app-bundles');
+  if (bundles >= 0 &&
+      bundles + 2 < executable.length &&
+      executable[bundles + 2] == 'hosted') {
+    return InstallMethod.dartInstall;
   }
   return InstallMethod.unknown;
 }
 
+/// Whether the last of [executableSegments] names the Dart VM, which runs
+/// the program from source and not as a compiled binary.
+bool _isDartVm(List<String> executableSegments) {
+  if (executableSegments.isEmpty) {
+    return false;
+  }
+  final String name = executableSegments.last.toLowerCase();
+  return name == 'dart' || name == 'dart.exe';
+}
+
+/// Whether [script] is the snapshot of a package that
+/// `dart pub global activate` installed from a package repository.
+///
+/// The snapshot is `<pub cache>/global_packages/<package>/bin/<name>`, and
+/// the `pubspec.lock` beside `bin` gives the package's source: `hosted` for
+/// a package repository, `git` or `path` otherwise.
+bool _isHostedGlobalActivation(Uri script) {
+  if (!script.isScheme('file')) {
+    return false;
+  }
+  try {
+    final String package = p.dirname(p.dirname(script.toFilePath()));
+    if (p.basename(p.dirname(package)) != 'global_packages') {
+      return false;
+    }
+    final List<String> lock = io.File(p.join(package, 'pubspec.lock'))
+        .readAsLinesSync();
+    final int entry = lock.indexWhere(
+      (String line) => line.trimRight() == '  ${p.basename(package)}:',
+    );
+    if (entry < 0) {
+      return false;
+    }
+    for (final String line in lock.skip(entry + 1)) {
+      if (!line.startsWith('    ')) {
+        break;
+      }
+      if (line.trimRight() == '    source: hosted') {
+        return true;
+      }
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The [InstallMethod] of the running process.
 InstallMethod currentInstallMethod() => detectInstallMethod(
-  isReleaseBinary: const bool.hasEnvironment('CLI_VERSION'),
+  hasVersionDefine: const bool.hasEnvironment('CLI_VERSION'),
   script: io.Platform.script,
   resolvedExecutable: io.Platform.resolvedExecutable,
 );
@@ -174,9 +220,9 @@ String _resolveLinks(String directory) {
 /// Call [start] before running the command and [finish] after it. Neither
 /// throws.
 final class UpdateCheck {
-  /// Lists every tag of the repository that starts with `cli-v`.
-  static final Uri defaultEndpoint = Uri.parse(
-    'https://api.github.com/repos/a2ui-project/a2ui/git/matching-refs/tags/cli-v',
+  /// GitHub API root of the repository whose `cli-v*` tags name the releases.
+  static final Uri defaultRepositoryApi = Uri.parse(
+    'https://api.github.com/repos/a2ui-project/a2ui',
   );
 
   /// Minimum time between two requests, and between two notices.
@@ -192,10 +238,11 @@ final class UpdateCheck {
   /// command for Windows.
   final bool isWindows;
 
-  /// URL that returns the tag list.
-  final Uri endpoint;
+  /// GitHub API root of the repository that is asked.
+  final Uri repositoryApi;
 
-  /// Upper bound on the request, including connecting and reading the body.
+  /// Upper bound on the requests of one check together, including connecting
+  /// and reading the bodies.
   final Duration timeout;
 
   final bool _allowed;
@@ -216,10 +263,10 @@ final class UpdateCheck {
     required Map<String, String> environment,
     required bool stderrHasTerminal,
     required this.isWindows,
-    Uri? endpoint,
+    Uri? repositoryApi,
     this.timeout = const Duration(milliseconds: 1500),
     DateTime Function()? clock,
-  }) : endpoint = endpoint ?? defaultEndpoint,
+  }) : repositoryApi = repositoryApi ?? defaultRepositoryApi,
        _clock = clock ?? DateTime.now,
        _stateFile = _resolveStateFile(environment, isWindows: isWindows),
        _allowed =
@@ -278,7 +325,8 @@ final class UpdateCheck {
   /// print on standard error, or `null`.
   ///
   /// A notice is returned when the newest known release is newer than
-  /// [currentVersion] and no notice was returned in the last [interval].
+  /// [currentVersion], no notice was returned in the last [interval], and
+  /// the time of this notice could be saved.
   Future<String?> finish() async {
     final io.File? file = _stateFile;
     if (!_started || file == null) {
@@ -297,7 +345,9 @@ final class UpdateCheck {
           latestVersion: newest,
           lastNotified: notify ? now : null,
         );
-        _writeState(file, _state);
+        if (!_writeState(file, _state) && notify) {
+          return null;
+        }
       }
       if (!notify) {
         return null;
@@ -331,7 +381,29 @@ final class UpdateCheck {
   }
 
   Future<String?> _requestNewestRelease(io.HttpClient client) async {
-    final io.HttpClientRequest request = await client.getUrl(endpoint);
+    final String? newestTag = _newestRelease(
+      await _getJson(client, '$repositoryApi/git/matching-refs/tags/cli-v'),
+    );
+    if (newestTag == null || !_isNewer(newestTag, currentVersion)) {
+      return newestTag;
+    }
+    // A tag is pushed before its release is published, and the update
+    // commands install published releases.
+    final Object? release = await _getJson(
+      client,
+      '$repositoryApi/releases/tags/cli-v$newestTag',
+    );
+    final bool isPublished =
+        release is Map<String, Object?> &&
+        release['draft'] == false &&
+        release['prerelease'] == false;
+    return isPublished ? newestTag : null;
+  }
+
+  /// The decoded JSON body of a GET to [url], or `null` when the status is
+  /// not 200.
+  Future<Object?> _getJson(io.HttpClient client, String url) async {
+    final io.HttpClientRequest request = await client.getUrl(Uri.parse(url));
     request.headers.set(
       io.HttpHeaders.acceptHeader,
       'application/vnd.github+json',
@@ -340,8 +412,7 @@ final class UpdateCheck {
     if (response.statusCode != io.HttpStatus.ok) {
       return null;
     }
-    final String body = await response.transform(utf8.decoder).join();
-    return _newestRelease(jsonDecode(body));
+    return jsonDecode(await response.transform(utf8.decoder).join());
   }
 }
 
@@ -389,9 +460,6 @@ bool _isSet(String? value) {
   final String normalized = (value ?? '').trim().toLowerCase();
   return normalized.isNotEmpty && normalized != '0' && normalized != 'false';
 }
-
-List<String> _pathSegments(String path) =>
-    Uri.decodeComponent(path).split(RegExp(r'[/\\]'));
 
 /// `~/.a2ui/cache/update_check.json`, or
 /// `%APPDATA%\a2ui\cache\update_check.json` on Windows. `null` when the home
