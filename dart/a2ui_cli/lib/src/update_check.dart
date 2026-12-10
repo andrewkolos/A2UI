@@ -67,8 +67,20 @@ InstallMethod detectInstallMethod({
   return InstallMethod.unknown;
 }
 
-/// The command that updates an installation made with [method], or `null`
-/// for [InstallMethod.unknown].
+/// The [InstallMethod] of the running process.
+InstallMethod currentInstallMethod() => detectInstallMethod(
+  isReleaseBinary: const bool.hasEnvironment('CLI_VERSION'),
+  script: io.Platform.script,
+  resolvedExecutable: io.Platform.resolvedExecutable,
+);
+
+/// URL of the script that installs a release binary.
+String installScriptUrl({required bool isWindows}) =>
+    'https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/'
+    'install_cli.${isWindows ? 'ps1' : 'sh'}';
+
+/// The command a user types to update an installation made with [method], or
+/// `null` for [InstallMethod.unknown].
 ///
 /// A non-null [installDirectory] is passed to the install script as
 /// `A2UI_INSTALL_DIR`, so that the script replaces a release binary that is
@@ -78,11 +90,9 @@ String? updateCommandFor(
   required bool isWindows,
   String? installDirectory,
 }) {
-  const scripts =
-      'https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public';
   switch (method) {
     case InstallMethod.releaseBinary when isWindows:
-      const run = 'irm $scripts/install_cli.ps1 | iex';
+      final run = 'irm ${installScriptUrl(isWindows: true)} | iex';
       return installDirectory == null
           ? run
           : '\$env:A2UI_INSTALL_DIR = ${_quotePowerShell(installDirectory)}; '
@@ -91,7 +101,7 @@ String? updateCommandFor(
       final shell = installDirectory == null
           ? 'sh'
           : 'A2UI_INSTALL_DIR=${_quotePosix(installDirectory)} sh';
-      return 'curl -fsSL $scripts/install_cli.sh | $shell';
+      return 'curl -fsSL ${installScriptUrl(isWindows: false)} | $shell';
     case InstallMethod.dartInstall:
       return 'dart install a2ui_cli';
     case InstallMethod.pubGlobalActivate:
@@ -150,7 +160,7 @@ String _resolveLinks(String directory) {
 }
 
 /// Checks at most once a day whether a newer `a2ui` release exists and builds
-/// the notice that tells the user how to update.
+/// the notice that tells the user to run `a2ui update`.
 ///
 /// Call [start] before running the command and [finish] after it. Neither
 /// throws.
@@ -169,12 +179,7 @@ final class UpdateCheck {
   /// How the running CLI was installed.
   final InstallMethod installMethod;
 
-  /// Directory of the running release binary when the install script would
-  /// not install there by default.
-  final String? installDirectory;
-
-  /// Whether the notice names the PowerShell install command and the state
-  /// file lives under `%APPDATA%`.
+  /// Whether the state file lives under `%APPDATA%`.
   final bool isWindows;
 
   /// URL that returns the tag list.
@@ -198,7 +203,6 @@ final class UpdateCheck {
   UpdateCheck({
     required this.currentVersion,
     required this.installMethod,
-    this.installDirectory,
     required Map<String, String> environment,
     required bool stderrHasTerminal,
     required this.isWindows,
@@ -216,27 +220,13 @@ final class UpdateCheck {
            _Version.tryParse(currentVersion) != null;
 
   /// Creates a check for the running process.
-  factory UpdateCheck.forCurrentProcess() {
-    final InstallMethod installMethod = detectInstallMethod(
-      isReleaseBinary: const bool.hasEnvironment('CLI_VERSION'),
-      script: io.Platform.script,
-      resolvedExecutable: io.Platform.resolvedExecutable,
-    );
-    return UpdateCheck(
-      currentVersion: packageVersion,
-      installMethod: installMethod,
-      installDirectory: installMethod == InstallMethod.releaseBinary
-          ? customInstallDirectory(
-              io.Platform.resolvedExecutable,
-              io.Platform.environment,
-              isWindows: io.Platform.isWindows,
-            )
-          : null,
-      environment: io.Platform.environment,
-      stderrHasTerminal: io.stderr.hasTerminal,
-      isWindows: io.Platform.isWindows,
-    );
-  }
+  factory UpdateCheck.forCurrentProcess() => UpdateCheck(
+    currentVersion: packageVersion,
+    installMethod: currentInstallMethod(),
+    environment: io.Platform.environment,
+    stderrHasTerminal: io.stderr.hasTerminal,
+    isWindows: io.Platform.isWindows,
+  );
 
   /// Whether this invocation may request the tag list and print a notice.
   ///
@@ -302,15 +292,9 @@ final class UpdateCheck {
       if (!notify) {
         return null;
       }
-      final String? command = updateCommandFor(
-        installMethod,
-        isWindows: isWindows,
-        installDirectory: installDirectory,
-      );
       return '\n'
           'A2UI CLI update available: $currentVersion \u2192 $newest\n'
-          'To update, run:\n'
-          '  $command\n'
+          'To update, run: a2ui update\n'
           'To turn off this check, set $noUpdateCheckEnvVar=1.';
     } catch (_) {
       return null;

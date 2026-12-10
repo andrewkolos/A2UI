@@ -41,9 +41,22 @@ dart pub global activate --source path dart/a2ui_cli
 a2ui codegen -c path/to/catalog.json -o path/to/output_dir/
 ```
 
+## Updating
+
+```bash
+a2ui update
+```
+
+`a2ui update` installs the newest release over the copy you ran, the way that copy was installed:
+
+- A standalone binary is replaced by the install script from [Installation](#installation), which the command downloads and runs.
+- An install made with `dart install a2ui_cli` or `dart pub global activate a2ui_cli` is updated by running that command again.
+
+A copy that runs from a source checkout does not update itself.
+
 ## Update Notices
 
-When a newer release is available, `a2ui` prints a notice to standard error after the command finishes. The notice names the command that updates your installation.
+When a newer release is available, `a2ui` prints a notice to standard error after the command finishes. The notice tells you to run `a2ui update`.
 
 To find the newest release, the CLI asks the GitHub API for this repository's `cli-v*` tags, at most once a day. The request does not include your CLI version, your platform, or any identifier. The answer is saved in `~/.a2ui/cache/update_check.json` (`%APPDATA%\a2ui\cache\update_check.json` on Windows).
 

@@ -18,7 +18,7 @@ import 'package:a2ui_cli/a2ui_cli.dart';
 import 'package:a2ui_cli/src/update_check.dart';
 
 Future<void> main(List<String> args) async {
-  final UpdateCheck? updateCheck = _startUpdateCheck();
+  final UpdateCheck? updateCheck = _startUpdateCheck(args);
   final int exitCode = await runCli(args);
   final String? notice = await updateCheck?.finish();
   if (notice != null) {
@@ -27,7 +27,11 @@ Future<void> main(List<String> args) async {
   exit(exitCode);
 }
 
-UpdateCheck? _startUpdateCheck() {
+UpdateCheck? _startUpdateCheck(List<String> args) {
+  // A notice to run `a2ui update` has no use after `a2ui update`.
+  if (args.isNotEmpty && args.first == 'update') {
+    return null;
+  }
   try {
     return UpdateCheck.forCurrentProcess()..start();
   } catch (_) {

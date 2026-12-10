@@ -1,0 +1,276 @@
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'dart:io';
+
+import 'package:a2ui_cli/a2ui_cli.dart';
+import 'package:a2ui_cli/src/commands/update_command.dart';
+import 'package:a2ui_cli/src/update_check.dart';
+import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+const String _scripts =
+    'https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public';
+
+void main() {
+  late StringBuffer err;
+
+  /// Runs `a2ui update` followed by [arguments] on [command].
+  Future<int?> run(UpdateCommand command, [List<String> arguments = const []]) {
+    final runner = CommandRunner<int>('a2ui', 'Test runner.')
+      ..addCommand(command);
+    return runner.run(['update', ...arguments]);
+  }
+
+  setUp(() {
+    err = StringBuffer();
+  });
+
+  test('is a command of the CLI', () async {
+    final out = StringBuffer();
+
+    expect(await runCli(['update', '--help'], stdout: out, stderr: err), 0);
+    expect(out.toString(), contains('Updates a2ui to the newest release.'));
+    expect(out.toString(), contains('Usage: a2ui update\n'));
+  });
+
+  group('UpdateCommand', () {
+    /// The executable and arguments of each process the command ran.
+    late List<List<String>> started;
+
+    /// What each of those processes got added to its environment.
+    late List<Map<String, String>> environments;
+    late Future<int> Function() exit;
+
+    Future<int> runProcess(
+      String executable,
+      List<String> arguments, {
+      required Map<String, String> environment,
+    }) {
+      started.add([executable, ...arguments]);
+      environments.add(environment);
+      return exit();
+    }
+
+    UpdateCommand newCommand({
+      InstallMethod installMethod = InstallMethod.releaseBinary,
+      String? installDirectory,
+      bool isWindows = false,
+    }) => UpdateCommand(
+      installMethod: installMethod,
+      installDirectory: installDirectory,
+      isWindows: isWindows,
+      errSink: err,
+      runProcess: runProcess,
+    );
+
+    setUp(() {
+      started = [];
+      environments = [];
+      exit = () async => 0;
+    });
+
+    test('downloads and runs the install script for a release binary in '
+        "the script's default directory", () async {
+      expect(await run(newCommand()), 0);
+
+      final List<String> process = started.single;
+      expect(process.sublist(0, 2), ['sh', '-c']);
+      expect(process.sublist(3), ['sh', '$_scripts/install_cli.sh']);
+      expect(environments, [
+        {'A2UI_INSTALL_DIR': ''},
+      ]);
+      expect(err.toString(), isEmpty);
+    });
+
+    test('passes the directory of a release binary that is anywhere '
+        'else', () async {
+      await run(newCommand(installDirectory: '/opt/tools'));
+
+      expect(environments, [
+        {'A2UI_INSTALL_DIR': '/opt/tools'},
+      ]);
+    });
+
+    test('runs the PowerShell install script on Windows', () async {
+      await run(newCommand(installDirectory: r'D:\tools', isWindows: true));
+
+      expect(started, [
+        [
+          'powershell',
+          '-NoProfile',
+          '-Command',
+          'irm $_scripts/install_cli.ps1 | iex',
+        ],
+      ]);
+      expect(environments, [
+        {'A2UI_INSTALL_DIR': r'D:\tools'},
+      ]);
+    });
+
+    test('runs dart install for an install made with it', () async {
+      await run(newCommand(installMethod: InstallMethod.dartInstall));
+      await run(
+        newCommand(installMethod: InstallMethod.dartInstall, isWindows: true),
+      );
+
+      expect(started, [
+        ['dart', 'install', 'a2ui_cli'],
+        ['cmd', '/c', 'dart', 'install', 'a2ui_cli'],
+      ]);
+      expect(environments, [<String, String>{}, <String, String>{}]);
+    });
+
+    test('activates the package again for a globally activated '
+        'package', () async {
+      await run(newCommand(installMethod: InstallMethod.pubGlobalActivate));
+
+      expect(started, [
+        ['dart', 'pub', 'global', 'activate', 'a2ui_cli'],
+      ]);
+      expect(environments, [<String, String>{}]);
+    });
+
+    test('runs nothing for an unknown install method', () async {
+      expect(await run(newCommand(installMethod: InstallMethod.unknown)), 1);
+
+      expect(started, isEmpty);
+      expect(err.toString(), contains('cannot update itself'));
+    });
+
+    test('names the command to run by hand when the update fails', () async {
+      exit = () async => 22;
+
+      expect(await run(newCommand(installDirectory: '/opt/tools')), 1);
+      expect(
+        err.toString(),
+        'Error: The update failed with exit code 22.\n'
+        'To update by hand, run:\n'
+        "  curl -fsSL $_scripts/install_cli.sh | A2UI_INSTALL_DIR='/opt/tools' sh\n",
+      );
+    });
+
+    test('names the command to run by hand when dart cannot be '
+        'started', () async {
+      exit = () => throw const ProcessException(
+        'dart',
+        ['install', 'a2ui_cli'],
+        'No such file or directory',
+        2,
+      );
+
+      expect(
+        await run(newCommand(installMethod: InstallMethod.dartInstall)),
+        1,
+      );
+      expect(
+        err.toString(),
+        'Error: Could not run dart: No such file or directory\n'
+        'To update by hand, run:\n'
+        '  dart install a2ui_cli\n',
+      );
+    });
+
+    test('rejects arguments', () async {
+      await expectLater(
+        run(newCommand(), ['0.5.0']),
+        throwsA(isA<UsageException>()),
+      );
+      expect(started, isEmpty);
+    });
+  });
+
+  group('UpdateCommand with a real shell', () {
+    late Directory temp;
+    late File seenInstallDirectory;
+
+    /// The URL of an install script that records `A2UI_INSTALL_DIR` and
+    /// exits with [exitCode].
+    String installScript({int exitCode = 0}) {
+      final script = File(p.join(temp.path, 'install_cli.sh'))
+        ..writeAsStringSync(
+          'printf %s "\${A2UI_INSTALL_DIR:-default}" '
+          '> "${seenInstallDirectory.path}"\n'
+          'exit $exitCode\n',
+        );
+      return script.uri.toString();
+    }
+
+    UpdateCommand newCommand({
+      String? installDirectory,
+      required String installScript,
+    }) => UpdateCommand(
+      installMethod: InstallMethod.releaseBinary,
+      installDirectory: installDirectory,
+      isWindows: false,
+      errSink: err,
+      installScript: installScript,
+    );
+
+    setUp(() {
+      temp = Directory.systemTemp.createTempSync('a2ui_update_command_test');
+      seenInstallDirectory = File(p.join(temp.path, 'install_directory'));
+    });
+
+    tearDown(() {
+      temp.deleteSync(recursive: true);
+    });
+
+    test('runs the downloaded script with the install directory', () async {
+      expect(
+        await run(
+          newCommand(
+            installDirectory: '/opt/my tools',
+            installScript: installScript(),
+          ),
+        ),
+        0,
+      );
+      expect(seenInstallDirectory.readAsStringSync(), '/opt/my tools');
+      expect(err.toString(), isEmpty);
+    });
+
+    test("leaves the script's default directory in effect", () async {
+      await run(newCommand(installScript: installScript()));
+
+      expect(seenInstallDirectory.readAsStringSync(), 'default');
+    });
+
+    test('fails when the script fails', () async {
+      expect(
+        await run(newCommand(installScript: installScript(exitCode: 3))),
+        1,
+      );
+      expect(err.toString(), contains('failed with exit code 3.'));
+    });
+
+    test('fails when the script cannot be downloaded', () async {
+      final missing = File(p.join(temp.path, 'missing.sh')).uri.toString();
+
+      expect(await run(newCommand(installScript: missing)), 1);
+      expect(err.toString(), contains('To update by hand, run:'));
+    });
+
+    test('lets SIGPIPE end the writer of a pipeline in the script', () async {
+      final errors = File(p.join(temp.path, 'errors'));
+      final script = File(
+        p.join(temp.path, 'install_cli.sh'),
+      )..writeAsStringSync('yes 2> "${errors.path}" | head -n 1 > /dev/null\n');
+
+      expect(await run(newCommand(installScript: script.uri.toString())), 0);
+      expect(errors.readAsStringSync(), isEmpty);
+    });
+  }, testOn: '!windows');
+}

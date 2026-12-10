@@ -19,6 +19,7 @@ import 'package:args/command_runner.dart';
 
 import 'commands/codegen_command.dart';
 import 'commands/lint_command.dart';
+import 'commands/update_command.dart';
 
 const String _defaultPackageVersion = '0.6.0';
 
@@ -48,6 +49,12 @@ class A2uiCommandRunner extends CommandRunner<int> {
     );
     addCommand(CodegenCommand(outSink: this.outSink, errSink: this.errSink));
     addCommand(LintCommand(outSink: this.outSink, errSink: this.errSink));
+    addCommand(
+      UpdateCommand.forCurrentProcess(
+        outSink: this.outSink,
+        errSink: this.errSink,
+      ),
+    );
   }
 
   @override

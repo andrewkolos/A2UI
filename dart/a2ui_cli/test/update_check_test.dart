@@ -244,7 +244,6 @@ void main() {
     UpdateCheck newCheck({
       String currentVersion = '0.6.0',
       InstallMethod installMethod = InstallMethod.releaseBinary,
-      String? installDirectory,
       Map<String, String>? environment,
       bool stderrHasTerminal = true,
       bool isWindows = false,
@@ -252,7 +251,6 @@ void main() {
     }) => UpdateCheck(
       currentVersion: currentVersion,
       installMethod: installMethod,
-      installDirectory: installDirectory,
       environment: environment ?? {'HOME': home.path},
       stderrHasTerminal: stderrHasTerminal,
       isWindows: isWindows,
@@ -293,8 +291,7 @@ void main() {
         await run(newCheck()),
         '\n'
         'A2UI CLI update available: 0.6.0 \u2192 0.7.0\n'
-        'To update, run:\n'
-        '  curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh\n'
+        'To update, run: a2ui update\n'
         'To turn off this check, set A2UI_NO_UPDATE_CHECK=1.',
       );
       expect(seen, hasLength(1));
@@ -326,24 +323,16 @@ void main() {
       );
     });
 
-    test('names the Windows command and state directory on Windows', () async {
+    test('keeps its state under %APPDATA% on Windows', () async {
       final String? notice = await run(
         newCheck(environment: {'APPDATA': home.path}, isWindows: true),
       );
 
-      expect(notice, contains('install_cli.ps1 | iex'));
+      expect(notice, isNotNull);
       expect(
         File(p.join(home.path, 'a2ui', 'cache', 'update_check.json'))
             .existsSync(),
         isTrue,
-      );
-    });
-
-    test('names the install directory of a binary outside the default '
-        'directory', () async {
-      expect(
-        await run(newCheck(installDirectory: '/opt/tools')),
-        contains("install_cli.sh | A2UI_INSTALL_DIR='/opt/tools' sh\n"),
       );
     });
 
