@@ -336,6 +336,23 @@ void main() {
       );
     });
 
+    test('names dart install for an install made with it on Windows', () async {
+      expect(
+        await run(
+          newCheck(
+            installMethod: InstallMethod.dartInstall,
+            environment: {'APPDATA': home.path},
+            isWindows: true,
+          ),
+        ),
+        contains('To update, run: dart install a2ui_cli\n'),
+      );
+      expect(
+        await run(newCheck(installMethod: InstallMethod.dartInstall)),
+        contains('To update, run: a2ui update\n'),
+      );
+    });
+
     test('picks the highest release among the refs', () async {
       respond = (request) => _reply(
         request,

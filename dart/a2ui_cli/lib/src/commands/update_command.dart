@@ -111,13 +111,28 @@ class UpdateCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    final String? byHand = updateCommandFor(
+      installMethod,
+      isWindows: isWindows,
+      installDirectory: installDirectory,
+    );
     final _Invocation? invocation = _invocation();
     if (invocation == null) {
-      errSink.writeln(
-        'Error: This copy of a2ui was not installed with the install script, '
-        '"dart install" or "dart pub global activate", so it cannot update '
-        'itself.',
-      );
+      if (byHand == null) {
+        errSink.writeln(
+          'Error: This copy of a2ui was not installed with the install '
+          'script, "dart install" or "dart pub global activate", so it cannot '
+          'update itself.',
+        );
+      } else {
+        errSink
+          ..writeln(
+            'Error: On Windows, "dart install" cannot replace a2ui while a2ui '
+            'is running.',
+          )
+          ..writeln('To update, run:')
+          ..writeln('  $byHand');
+      }
       return 1;
     }
 
@@ -134,20 +149,18 @@ class UpdateCommand extends Command<int> {
     } on io.ProcessException catch (e) {
       errSink.writeln('Error: Could not run ${e.executable}: ${e.message}');
     }
-    final String? byHand = updateCommandFor(
-      installMethod,
-      isWindows: isWindows,
-      installDirectory: installDirectory,
-    );
     errSink
       ..writeln('To update by hand, run:')
       ..writeln('  $byHand');
     return 1;
   }
 
-  /// The process that updates an installation made with [installMethod], or
-  /// `null` for [InstallMethod.unknown].
+  /// The process that updates the installation, or `null` when this command
+  /// cannot update it.
   _Invocation? _invocation() {
+    if (mustUpdateByHand(installMethod, isWindows: isWindows)) {
+      return null;
+    }
     switch (installMethod) {
       case InstallMethod.releaseBinary:
         return (

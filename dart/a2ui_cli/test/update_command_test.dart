@@ -122,25 +122,47 @@ void main() {
 
     test('runs dart install for an install made with it', () async {
       await run(newCommand(installMethod: InstallMethod.dartInstall));
-      await run(
-        newCommand(installMethod: InstallMethod.dartInstall, isWindows: true),
-      );
 
       expect(started, [
         ['dart', 'install', 'a2ui_cli'],
-        ['cmd', '/c', 'dart', 'install', 'a2ui_cli'],
       ]);
-      expect(environments, [<String, String>{}, <String, String>{}]);
+      expect(environments, [<String, String>{}]);
+    });
+
+    test('on Windows, leaves an install made with dart install to the '
+        'user', () async {
+      expect(
+        await run(
+          newCommand(installMethod: InstallMethod.dartInstall, isWindows: true),
+        ),
+        1,
+      );
+
+      expect(started, isEmpty);
+      expect(
+        err.toString(),
+        'Error: On Windows, "dart install" cannot replace a2ui while a2ui is '
+        'running.\n'
+        'To update, run:\n'
+        '  dart install a2ui_cli\n',
+      );
     });
 
     test('activates the package again for a globally activated '
         'package', () async {
       await run(newCommand(installMethod: InstallMethod.pubGlobalActivate));
+      await run(
+        newCommand(
+          installMethod: InstallMethod.pubGlobalActivate,
+          isWindows: true,
+        ),
+      );
 
       expect(started, [
         ['dart', 'pub', 'global', 'activate', 'a2ui_cli'],
+        ['cmd', '/c', 'dart', 'pub', 'global', 'activate', 'a2ui_cli'],
       ]);
-      expect(environments, [<String, String>{}]);
+      expect(environments, [<String, String>{}, <String, String>{}]);
     });
 
     test('runs nothing for an unknown install method', () async {

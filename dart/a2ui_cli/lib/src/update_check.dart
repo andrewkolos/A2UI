@@ -117,6 +117,15 @@ String _quotePosix(String text) => "'${text.replaceAll("'", r"'\''")}'";
 /// [text] as a single-quoted PowerShell string.
 String _quotePowerShell(String text) => "'${text.replaceAll("'", "''")}'";
 
+/// Whether a copy installed with [method] has to be updated by hand, because
+/// `a2ui update` cannot do it.
+///
+/// On Windows, `dart install` cannot replace an executable that is running:
+/// it removes the launcher from `PATH` and then fails to delete the old
+/// executable, which leaves no working `a2ui`.
+bool mustUpdateByHand(InstallMethod method, {required bool isWindows}) =>
+    method == InstallMethod.dartInstall && isWindows;
+
 /// The directory that holds [executable] when the install script would not
 /// install there by default, or `null` when it would.
 ///
@@ -160,7 +169,7 @@ String _resolveLinks(String directory) {
 }
 
 /// Checks at most once a day whether a newer `a2ui` release exists and builds
-/// the notice that tells the user to run `a2ui update`.
+/// the notice that tells the user how to update.
 ///
 /// Call [start] before running the command and [finish] after it. Neither
 /// throws.
@@ -179,7 +188,8 @@ final class UpdateCheck {
   /// How the running CLI was installed.
   final InstallMethod installMethod;
 
-  /// Whether the state file lives under `%APPDATA%`.
+  /// Whether the state file lives under `%APPDATA%` and the notice names the
+  /// command for Windows.
   final bool isWindows;
 
   /// URL that returns the tag list.
@@ -292,9 +302,13 @@ final class UpdateCheck {
       if (!notify) {
         return null;
       }
+      final String? command =
+          mustUpdateByHand(installMethod, isWindows: isWindows)
+          ? updateCommandFor(installMethod, isWindows: isWindows)
+          : 'a2ui update';
       return '\n'
           'A2UI CLI update available: $currentVersion \u2192 $newest\n'
-          'To update, run: a2ui update\n'
+          'To update, run: $command\n'
           'To turn off this check, set $noUpdateCheckEnvVar=1.';
     } catch (_) {
       return null;
