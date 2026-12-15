@@ -90,7 +90,7 @@ void main() {
       expect(process.sublist(0, 2), ['sh', '-c']);
       expect(process.sublist(3), ['sh', '$_scripts/install_cli.sh']);
       expect(environments, [
-        {'A2UI_INSTALL_DIR': ''},
+        {'A2UI_INSTALL_DIR': '', 'A2UI_VERSION': ''},
       ]);
       expect(err.toString(), isEmpty);
     });
@@ -100,7 +100,7 @@ void main() {
       await run(newCommand(installDirectory: '/opt/tools'));
 
       expect(environments, [
-        {'A2UI_INSTALL_DIR': '/opt/tools'},
+        {'A2UI_INSTALL_DIR': '/opt/tools', 'A2UI_VERSION': ''},
       ]);
     });
 
@@ -116,7 +116,7 @@ void main() {
         ],
       ]);
       expect(environments, [
-        {'A2UI_INSTALL_DIR': r'D:\tools'},
+        {'A2UI_INSTALL_DIR': r'D:\tools', 'A2UI_VERSION': ''},
       ]);
     });
 

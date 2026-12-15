@@ -168,9 +168,12 @@ class UpdateCommand extends Command<int> {
           arguments: isWindows
               ? ['-NoProfile', '-Command', 'irm $_installScript | iex']
               : ['-c', _downloadThenRun, 'sh', _installScript],
-          // An empty value makes the script use its default directory even
-          // when the user's environment sets the variable.
-          environment: {'A2UI_INSTALL_DIR': installDirectory ?? ''},
+          // Empty values keep the script's default directory and latest-release
+          // lookup even when the user's environment sets these variables.
+          environment: {
+            'A2UI_INSTALL_DIR': installDirectory ?? '',
+            'A2UI_VERSION': '',
+          },
         );
       case InstallMethod.dartInstall:
         return _dart(['install', 'a2ui_cli']);
