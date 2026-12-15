@@ -16,7 +16,12 @@ import 'dart:io' as io;
 
 import 'package:args/command_runner.dart';
 
+import '../cli.dart';
 import '../update_check.dart';
+
+/// Returns the newest available `X.Y.Z` release version, or `null` when it
+/// cannot be determined.
+typedef LatestReleaseFetcher = Future<String?> Function();
 
 /// Runs [executable] with [arguments] and completes with its exit code.
 ///
@@ -46,6 +51,12 @@ class UpdateCommand extends Command<int> {
   /// Whether to update with the commands for Windows.
   final bool isWindows;
 
+  /// Version of the running copy.
+  final String currentVersion;
+
+  /// Optional lookup for the newest available release version.
+  final LatestReleaseFetcher? fetchLatestRelease;
+
   final String _installScript;
   final ProcessRunner _runProcess;
 
@@ -56,7 +67,8 @@ class UpdateCommand extends Command<int> {
   final String description =
       'Updates a2ui to the newest release.\n'
       '\n'
-      'Runs the install script for a standalone binary, and "dart install" or\n'
+      'Does nothing when this copy is already up to date. Otherwise runs the\n'
+      'install script for a standalone binary, and "dart install" or\n'
       '"dart pub global activate" for an install from pub.dev.';
 
   @override
@@ -69,15 +81,19 @@ class UpdateCommand extends Command<int> {
   ///
   /// [installScript] is the URL of the script that installs a release binary.
   /// [runProcess] defaults to running the process on the terminal of this
-  /// one.
+  /// one. When [fetchLatestRelease] is supplied and [currentVersion] is a
+  /// plain `X.Y.Z` version, the command skips updating if the returned version
+  /// is not newer than [currentVersion].
   UpdateCommand({
     required this.installMethod,
     this.installDirectory,
     required this.isWindows,
+    this.currentVersion = packageVersion,
     StringSink? outSink,
     StringSink? errSink,
     String? installScript,
     ProcessRunner? runProcess,
+    this.fetchLatestRelease,
   }) : outSink = outSink ?? io.stdout,
        errSink = errSink ?? io.stderr,
        _installScript = installScript ?? installScriptUrl(isWindows: isWindows),
@@ -101,6 +117,10 @@ class UpdateCommand extends Command<int> {
       isWindows: io.Platform.isWindows,
       outSink: outSink,
       errSink: errSink,
+      fetchLatestRelease: () => fetchNewestRelease(
+        currentVersion: packageVersion,
+        timeout: const Duration(seconds: 5),
+      ),
     );
   }
 
@@ -116,23 +136,39 @@ class UpdateCommand extends Command<int> {
       isWindows: isWindows,
       installDirectory: installDirectory,
     );
+    if (byHand == null) {
+      errSink.writeln(
+        'Error: This copy of a2ui was not installed with the install '
+        'script, "dart install" or "dart pub global activate", so it cannot '
+        'update itself.',
+      );
+      return 1;
+    }
+
+    if (fetchLatestRelease != null && isReleaseVersion(currentVersion)) {
+      final String? latest = await fetchLatestRelease!();
+      if (latest != null && !isNewerRelease(latest, currentVersion)) {
+        if (latest == currentVersion) {
+          outSink.writeln('a2ui is already up to date ($currentVersion).');
+        } else {
+          outSink.writeln(
+            'a2ui $currentVersion is already up to date '
+            '(newest release is $latest).',
+          );
+        }
+        return 0;
+      }
+    }
+
     final _Invocation? invocation = _invocation();
     if (invocation == null) {
-      if (byHand == null) {
-        errSink.writeln(
-          'Error: This copy of a2ui was not installed with the install '
-          'script, "dart install" or "dart pub global activate", so it cannot '
-          'update itself.',
-        );
-      } else {
-        errSink
-          ..writeln(
-            'Error: On Windows, "dart install" cannot replace a2ui while a2ui '
-            'is running.',
-          )
-          ..writeln('To update, run:')
-          ..writeln('  $byHand');
-      }
+      errSink
+        ..writeln(
+          'Error: On Windows, "dart install" cannot replace a2ui while a2ui '
+          'is running.',
+        )
+        ..writeln('To update, run:')
+        ..writeln('  $byHand');
       return 1;
     }
 

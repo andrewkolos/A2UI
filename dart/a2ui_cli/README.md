@@ -47,7 +47,7 @@ a2ui codegen -c path/to/catalog.json -o path/to/output_dir/
 a2ui update
 ```
 
-`a2ui update` installs the newest release over the copy you ran, the way that copy was installed:
+`a2ui update` checks whether a newer release is published and exits without changing anything if this copy is already up to date. Otherwise it installs the newest release over the copy you ran, the way that copy was installed:
 
 - A standalone binary is replaced by the install script from [Installation](#installation), which the command downloads and runs.
 - An install made with `dart install a2ui_cli` or `dart pub global activate a2ui_cli` is updated by running that command again. On Windows, `dart install` cannot replace `a2ui` while it runs, so `a2ui update` tells you to run `dart install a2ui_cli` yourself.

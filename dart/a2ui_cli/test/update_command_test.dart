@@ -25,6 +25,7 @@ const String _scripts =
     'https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public';
 
 void main() {
+  late StringBuffer out;
   late StringBuffer err;
 
   /// Runs `a2ui update` followed by [arguments] on [command].
@@ -35,6 +36,7 @@ void main() {
   }
 
   setUp(() {
+    out = StringBuffer();
     err = StringBuffer();
   });
 
@@ -68,12 +70,17 @@ void main() {
       InstallMethod installMethod = InstallMethod.releaseBinary,
       String? installDirectory,
       bool isWindows = false,
+      String currentVersion = '0.5.0',
+      LatestReleaseFetcher? fetchLatestRelease,
     }) => UpdateCommand(
       installMethod: installMethod,
       installDirectory: installDirectory,
       isWindows: isWindows,
+      currentVersion: currentVersion,
+      outSink: out,
       errSink: err,
       runProcess: runProcess,
+      fetchLatestRelease: fetchLatestRelease,
     );
 
     setUp(() {
@@ -211,6 +218,122 @@ void main() {
         throwsA(isA<UsageException>()),
       );
       expect(started, isEmpty);
+    });
+
+    test('skips updating when already on the newest release', () async {
+      expect(
+        await run(
+          newCommand(
+            currentVersion: '0.7.0',
+            fetchLatestRelease: () async => '0.7.0',
+          ),
+        ),
+        0,
+      );
+      expect(started, isEmpty);
+      expect(out.toString(), 'a2ui is already up to date (0.7.0).\n');
+      expect(err.toString(), isEmpty);
+    });
+
+    test('skips updating when newer than the newest release', () async {
+      expect(
+        await run(
+          newCommand(
+            currentVersion: '0.8.0',
+            fetchLatestRelease: () async => '0.7.0',
+          ),
+        ),
+        0,
+      );
+      expect(started, isEmpty);
+      expect(
+        out.toString(),
+        'a2ui 0.8.0 is already up to date (newest release is 0.7.0).\n',
+      );
+      expect(err.toString(), isEmpty);
+    });
+
+    test('updates when a newer release is available', () async {
+      expect(
+        await run(
+          newCommand(
+            currentVersion: '0.6.0',
+            fetchLatestRelease: () async => '0.7.0',
+          ),
+        ),
+        0,
+      );
+      expect(started, hasLength(1));
+    });
+
+    test('falls back to updating when the latest release cannot be '
+        'determined', () async {
+      expect(
+        await run(
+          newCommand(
+            currentVersion: '0.7.0',
+            fetchLatestRelease: () async => null,
+          ),
+        ),
+        0,
+      );
+      expect(started, hasLength(1));
+    });
+
+    test('does not check the latest release for a non-release '
+        'version', () async {
+      var checked = false;
+      expect(
+        await run(
+          newCommand(
+            currentVersion: '0.7.0-dev.1',
+            fetchLatestRelease: () async {
+              checked = true;
+              return '0.7.0';
+            },
+          ),
+        ),
+        0,
+      );
+      expect(checked, isFalse);
+      expect(started, hasLength(1));
+    });
+
+    test('does not check the latest release for an unknown install '
+        'method', () async {
+      var checked = false;
+      expect(
+        await run(
+          newCommand(
+            installMethod: InstallMethod.unknown,
+            fetchLatestRelease: () async {
+              checked = true;
+              return '0.7.0';
+            },
+          ),
+        ),
+        1,
+      );
+      expect(checked, isFalse);
+      expect(started, isEmpty);
+    });
+
+    test('on Windows, reports already up to date for dart install when on the '
+        'newest release', () async {
+      expect(
+        await run(
+          newCommand(
+            installMethod: InstallMethod.dartInstall,
+            isWindows: true,
+            currentVersion: '0.7.0',
+            fetchLatestRelease: () async => '0.7.0',
+          ),
+        ),
+        0,
+      );
+      expect(started, isEmpty);
+      expect(out.toString(), 'a2ui is already up to date (0.7.0).\n');
+      expect(err.toString(), isEmpty);
     });
   });
 

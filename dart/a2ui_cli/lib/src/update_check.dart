@@ -365,55 +365,87 @@ final class UpdateCheck {
     }
   }
 
-  Future<String?> _fetchNewestRelease() async {
-    final client = io.HttpClient()
-      // GitHub rejects requests without a User-Agent. This one names no
-      // version or platform.
-      ..userAgent = 'a2ui-cli'
-      ..connectionTimeout = timeout;
-    try {
-      return await _requestNewestRelease(client).timeout(timeout);
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
+  Future<String?> _fetchNewestRelease() => fetchNewestRelease(
+    currentVersion: currentVersion,
+    repositoryApi: repositoryApi,
+    timeout: timeout,
+  );
+}
 
-  Future<String?> _requestNewestRelease(io.HttpClient client) async {
-    final String? newestTag = _newestRelease(
-      await _getJson(client, '$repositoryApi/git/matching-refs/tags/cli-v'),
-    );
-    if (newestTag == null || !_isNewer(newestTag, currentVersion)) {
-      return newestTag;
-    }
-    // A tag is pushed before its release is published, and the update
-    // commands install published releases.
-    final Object? release = await _getJson(
+/// Asks [repositoryApi] for the newest published `cli-vX.Y.Z` release when a
+/// tag is newer than [currentVersion], or the highest `X.Y.Z` tag otherwise.
+///
+/// Returns `null` on timeout, network error, unexpected response, or when the
+/// highest tag newer than [currentVersion] has no published stable release.
+Future<String?> fetchNewestRelease({
+  required String currentVersion,
+  Uri? repositoryApi,
+  Duration timeout = const Duration(milliseconds: 1500),
+}) async {
+  final Uri api = repositoryApi ?? UpdateCheck.defaultRepositoryApi;
+  final client = io.HttpClient()
+    // GitHub rejects requests without a User-Agent. This one names no
+    // version or platform.
+    ..userAgent = 'a2ui-cli'
+    ..connectionTimeout = timeout;
+  try {
+    return await _requestNewestRelease(
       client,
-      '$repositoryApi/releases/tags/cli-v$newestTag',
-    );
-    final bool isPublished =
-        release is Map<String, Object?> &&
-        release['draft'] == false &&
-        release['prerelease'] == false;
-    return isPublished ? newestTag : null;
+      repositoryApi: api,
+      currentVersion: currentVersion,
+    ).timeout(timeout);
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
   }
+}
 
-  /// The decoded JSON body of a GET to [url], or `null` when the status is
-  /// not 200.
-  Future<Object?> _getJson(io.HttpClient client, String url) async {
-    final io.HttpClientRequest request = await client.getUrl(Uri.parse(url));
-    request.headers.set(
-      io.HttpHeaders.acceptHeader,
-      'application/vnd.github+json',
-    );
-    final io.HttpClientResponse response = await request.close();
-    if (response.statusCode != io.HttpStatus.ok) {
-      return null;
-    }
-    return jsonDecode(await response.transform(utf8.decoder).join());
+/// Whether [candidate] is strictly newer than [current] when both are plain
+/// `X.Y.Z` versions.
+bool isNewerRelease(String candidate, String current) =>
+    _isNewer(candidate, current);
+
+/// Whether [version] is a plain `X.Y.Z` release version.
+bool isReleaseVersion(String version) => _Version.tryParse(version) != null;
+
+Future<String?> _requestNewestRelease(
+  io.HttpClient client, {
+  required Uri repositoryApi,
+  required String currentVersion,
+}) async {
+  final String? newestTag = _newestRelease(
+    await _getJson(client, '$repositoryApi/git/matching-refs/tags/cli-v'),
+  );
+  if (newestTag == null || !_isNewer(newestTag, currentVersion)) {
+    return newestTag;
   }
+  // A tag is pushed before its release is published, and the update
+  // commands install published releases.
+  final Object? release = await _getJson(
+    client,
+    '$repositoryApi/releases/tags/cli-v$newestTag',
+  );
+  final bool isPublished =
+      release is Map<String, Object?> &&
+      release['draft'] == false &&
+      release['prerelease'] == false;
+  return isPublished ? newestTag : null;
+}
+
+/// The decoded JSON body of a GET to [url], or `null` when the status is
+/// not 200.
+Future<Object?> _getJson(io.HttpClient client, String url) async {
+  final io.HttpClientRequest request = await client.getUrl(Uri.parse(url));
+  request.headers.set(
+    io.HttpHeaders.acceptHeader,
+    'application/vnd.github+json',
+  );
+  final io.HttpClientResponse response = await request.close();
+  if (response.statusCode != io.HttpStatus.ok) {
+    return null;
+  }
+  return jsonDecode(await response.transform(utf8.decoder).join());
 }
 
 const String _tagRefPrefix = 'refs/tags/cli-v';
