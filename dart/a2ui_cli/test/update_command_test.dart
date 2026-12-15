@@ -286,6 +286,14 @@ void main() {
     });
 
     test('lets SIGPIPE end the writer of a pipeline in the script', () async {
+      final ProcessResult perl = Process.runSync('sh', [
+        '-c',
+        'command -v perl >/dev/null 2>&1',
+      ]);
+      if (perl.exitCode != 0) {
+        markTestSkipped('needs perl');
+        return;
+      }
       final errors = File(p.join(temp.path, 'errors'));
       final script = File(
         p.join(temp.path, 'install_cli.sh'),
