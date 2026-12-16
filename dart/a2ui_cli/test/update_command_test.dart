@@ -123,7 +123,12 @@ void main() {
         ],
       ]);
       expect(environments, [
-        {'A2UI_INSTALL_DIR': r'D:\tools', 'A2UI_REPO': '', 'A2UI_VERSION': ''},
+        {
+          'A2UI_INSTALL_DIR': r'D:\tools',
+          'A2UI_REPO': '',
+          'A2UI_VERSION': '',
+          'PSModulePath': '',
+        },
       ]);
     });
 

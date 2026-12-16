@@ -210,11 +210,14 @@ class UpdateCommand extends Command<int> {
               : ['-c', _downloadThenRun, 'sh', _installScript],
           // Empty values keep the script's default directory, repository and
           // latest-release lookup even when the user's environment sets these
-          // variables. A2UI_SKIP_CHECKSUM stays passed through on purpose.
+          // variables. Clearing PSModulePath on Windows avoids inheriting
+          // PowerShell 7 module paths into Windows PowerShell 5.1 when invoked
+          // from pwsh. A2UI_SKIP_CHECKSUM stays passed through on purpose.
           environment: {
             'A2UI_INSTALL_DIR': installDirectory ?? '',
             'A2UI_REPO': '',
             'A2UI_VERSION': '',
+            if (isWindows) 'PSModulePath': '',
           },
         );
       case InstallMethod.dartInstall:
