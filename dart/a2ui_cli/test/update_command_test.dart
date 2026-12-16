@@ -318,22 +318,53 @@ void main() {
       expect(started, isEmpty);
     });
 
-    test('on Windows, reports already up to date for dart install when on the '
-        'newest release', () async {
+    test('does not check the latest release for pub.dev installs', () async {
+      for (final InstallMethod method in [
+        InstallMethod.dartInstall,
+        InstallMethod.pubGlobalActivate,
+      ]) {
+        var checked = false;
+        expect(
+          await run(
+            newCommand(
+              installMethod: method,
+              currentVersion: '0.7.0',
+              fetchLatestRelease: () async {
+                checked = true;
+                return '0.7.0';
+              },
+            ),
+          ),
+          0,
+        );
+        expect(checked, isFalse);
+      }
+      expect(started, [
+        ['dart', 'install', 'a2ui_cli'],
+        ['dart', 'pub', 'global', 'activate', 'a2ui_cli'],
+      ]);
+    });
+
+    test('on Windows, skips the latest-release check for dart install and '
+        'leaves it to the user', () async {
+      var checked = false;
       expect(
         await run(
           newCommand(
             installMethod: InstallMethod.dartInstall,
             isWindows: true,
             currentVersion: '0.7.0',
-            fetchLatestRelease: () async => '0.7.0',
+            fetchLatestRelease: () async {
+              checked = true;
+              return '0.7.0';
+            },
           ),
         ),
-        0,
+        1,
       );
+      expect(checked, isFalse);
       expect(started, isEmpty);
-      expect(out.toString(), 'a2ui is already up to date (0.7.0).\n');
-      expect(err.toString(), isEmpty);
+      expect(err.toString(), contains('dart install a2ui_cli'));
     });
   });
 

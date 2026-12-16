@@ -67,9 +67,9 @@ class UpdateCommand extends Command<int> {
   final String description =
       'Updates a2ui to the newest release.\n'
       '\n'
-      'Does nothing when this copy is already up to date. Otherwise runs the\n'
-      'install script for a standalone binary, and "dart install" or\n'
-      '"dart pub global activate" for an install from pub.dev.';
+      'For a standalone binary, does nothing when already on the newest\n'
+      'release and otherwise runs the install script. For an install from\n'
+      'pub.dev, runs "dart install" or "dart pub global activate".';
 
   @override
   String get invocation => '${runner!.executableName} $name';
@@ -81,9 +81,9 @@ class UpdateCommand extends Command<int> {
   ///
   /// [installScript] is the URL of the script that installs a release binary.
   /// [runProcess] defaults to running the process on the terminal of this
-  /// one. When [fetchLatestRelease] is supplied and [currentVersion] is a
-  /// plain `X.Y.Z` version, the command skips updating if the returned version
-  /// is not newer than [currentVersion].
+  /// one. For a release binary, when [fetchLatestRelease] is supplied and
+  /// [currentVersion] is a plain `X.Y.Z` version, the command skips updating
+  /// if the returned version is not newer than [currentVersion].
   UpdateCommand({
     required this.installMethod,
     this.installDirectory,
@@ -117,10 +117,12 @@ class UpdateCommand extends Command<int> {
       isWindows: io.Platform.isWindows,
       outSink: outSink,
       errSink: errSink,
-      fetchLatestRelease: () => fetchNewestRelease(
-        currentVersion: packageVersion,
-        timeout: const Duration(seconds: 5),
-      ),
+      fetchLatestRelease: installMethod == InstallMethod.releaseBinary
+          ? () => fetchNewestRelease(
+              currentVersion: packageVersion,
+              timeout: const Duration(seconds: 5),
+            )
+          : null,
     );
   }
 
@@ -145,7 +147,9 @@ class UpdateCommand extends Command<int> {
       return 1;
     }
 
-    if (fetchLatestRelease != null && isReleaseVersion(currentVersion)) {
+    if (installMethod == InstallMethod.releaseBinary &&
+        fetchLatestRelease != null &&
+        isReleaseVersion(currentVersion)) {
       final String? latest = await fetchLatestRelease!();
       if (latest != null && !isNewerRelease(latest, currentVersion)) {
         if (latest == currentVersion) {
