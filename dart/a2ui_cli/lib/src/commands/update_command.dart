@@ -204,10 +204,12 @@ class UpdateCommand extends Command<int> {
           arguments: isWindows
               ? ['-NoProfile', '-Command', 'irm $_installScript | iex']
               : ['-c', _downloadThenRun, 'sh', _installScript],
-          // Empty values keep the script's default directory and latest-release
-          // lookup even when the user's environment sets these variables.
+          // Empty values keep the script's default directory, repository and
+          // latest-release lookup even when the user's environment sets these
+          // variables. A2UI_SKIP_CHECKSUM stays passed through on purpose.
           environment: {
             'A2UI_INSTALL_DIR': installDirectory ?? '',
+            'A2UI_REPO': '',
             'A2UI_VERSION': '',
           },
         );
